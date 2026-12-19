@@ -1,0 +1,264 @@
+# CircleCI - Limitify (VST3 for macOS and Windows)
+#
+# JUCE is not stored in the repository: it is cloned at the pinned tag below.
+# Every job: configure -> build + run the DSP test-suite (CTest) -> build the VST3 -> zip -> store as artifact.
+# pluginval (strictness 5) runs afterwards and never blocks the artifact.
+#
+# Notes
+#  * macOS jobs use Apple-silicon resource classes (m4pro.*), which need a CircleCI plan that includes macOS.
+#    If you do not have access, remove the "build-macos" line from the workflow.
+#  * Windows uses the circleci/windows orb (Visual Studio 2022). Bash steps run in Git Bash.
+#  * No licence keys, API keys or secrets are needed to BUILD. Signing/notarizing the macOS binaries (so Gatekeeper does
+#    not call them "damaged") is OPTIONAL and only runs when the four MACOS_* environment variables below are set in
+#    this project's CircleCI settings (Project Settings -> Environment Variables); see docs/MACOS_SIGNING.md.
+#      MACOS_CERTIFICATE_P12_BASE64       base64 of your "Developer ID Application" .p12 certificate
+#      MACOS_CERTIFICATE_PASSWORD         password you gave that .p12 when exporting it
+#      MACOS_CODESIGN_IDENTITY            e.g. "Developer ID Application: Creative Audio Tools (ABCDE12345)"
+#      MACOS_NOTARY_KEY_P8_BASE64         base64 of an App Store Connect API key (.p8) with the Developer role
+#      MACOS_NOTARY_KEY_ID                that key's Key ID
+#      MACOS_NOTARY_ISSUER_ID             that key's Issuer ID
+version: 2.1
+
+orbs:
+  win: circleci/windows@5.0
+
+parameters:
+  juce_tag:
+    type: string
+    default: "8.0.15"
+  pluginval_strictness:
+    type: integer
+    default: 5
+
+commands:
+  fetch-juce:
+    parameters:
+      sh:
+        type: string
+        default: "/bin/bash -eo pipefail"
+    steps:
+      - run:
+          name: Fetch JUCE <<pipeline.parameters.juce_tag>>
+          shell: <<parameters.sh>>
+          command: |
+            if [ ! -f third_party/JUCE/CMakeLists.txt ]; then
+              mkdir -p third_party
+              git clone --depth 1 --branch "<<pipeline.parameters.juce_tag>>" https://github.com/juce-framework/JUCE.git third_party/JUCE
+            fi
+
+  # os-name only labels the artifact: macos | windows
+  build-test-package:
+    parameters:
+      os-name:
+        type: string
+      sh:
+        type: string
+        default: "/bin/bash -eo pipefail"
+      cmake-args:
+        type: string
+        default: ""
+    steps:
+      - run:
+          name: Configure
+          shell: <<parameters.sh>>
+          command: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release <<parameters.cmake-args>>
+      - run:
+          name: Build DSP tests
+          shell: <<parameters.sh>>
+          command: cmake --build build --config Release --target lmf_dsp_tests LimitifyTests --parallel
+      - run:
+          name: Run DSP tests
+          shell: <<parameters.sh>>
+          command: ctest --test-dir build -C Release --output-on-failure
+      - run:
+          name: Build VST3
+          shell: <<parameters.sh>>
+          command: cmake --build build --config Release --target Limitify_VST3 --parallel
+      - run:
+          name: Build AU (macOS only)
+          shell: <<parameters.sh>>
+          command: |
+            if [ "$(uname -s)" = "Darwin" ]; then
+              cmake --build build --config Release --target Limitify_AU --parallel
+            fi
+      - run:
+          name: Package VST3 + AU
+          shell: <<parameters.sh>>
+          command: |
+            VERSION=$(sed -n 's/^project(Limitify VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+            find build -maxdepth 6 \( -name '*.vst3' -o -name '*.component' \) -not -path '*.dir/*'
+            mkdir -p dist
+            cd build/Limitify_artefacts/Release/VST3
+            cmake -E tar cf "$OLDPWD/dist/Limitify-${VERSION}-<<parameters.os-name>>-VST3.zip" --format=zip .
+            cd "$OLDPWD"
+            if [ "$(uname -s)" = "Darwin" ] && [ -d build/Limitify_artefacts/Release/AU ]; then
+              cd build/Limitify_artefacts/Release/AU
+              cmake -E tar cf "$OLDPWD/dist/Limitify-${VERSION}-<<parameters.os-name>>-AU.zip" --format=zip .
+              cd "$OLDPWD"
+            fi
+            ls -la dist
+      - run:
+          name: Sign macOS binaries (ad-hoc always; real Developer ID + notarization only if the MACOS_* secrets are set)
+          shell: <<parameters.sh>>
+          command: |
+            if [ "$(uname -s)" != "Darwin" ]; then
+              echo "Not macOS: nothing to sign."
+              exit 0
+            fi
+            VERSION=$(sed -n 's/^project(Limitify VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+
+            if [ -z "${MACOS_CODESIGN_IDENTITY:-}" ]; then
+              # No Apple Developer account yet: a free ad-hoc signature (no certificate, no Apple account) does not
+              # remove Gatekeeper's warning, but it turns "is damaged and can't be opened" (no Open button at all)
+              # into "Apple could not verify ... are you sure you want to open it?" (Open button, one click, no
+              # Terminal needed). This step alone is not notarization and is not a substitute for it.
+              echo "MACOS_CODESIGN_IDENTITY not set: applying a free ad-hoc signature only (see docs/MACOS_SIGNING.md for the real fix)."
+              for bundle in "build/Limitify_artefacts/Release/VST3/Limitify.vst3" \
+                            "build/Limitify_artefacts/Release/AU/Limitify.component"; do
+                [ -d "$bundle" ] || continue
+                codesign --force --deep --sign - "$bundle"
+                codesign --verify --deep "$bundle" || echo "ad-hoc verify failed for $bundle (non-fatal)"
+              done
+              rm -f "dist/Limitify-${VERSION}-<<parameters.os-name>>-VST3.zip"
+              ( cd build/Limitify_artefacts/Release/VST3 && \
+                cmake -E tar cf "$OLDPWD/dist/Limitify-${VERSION}-<<parameters.os-name>>-VST3.zip" --format=zip . )
+              if [ -d "build/Limitify_artefacts/Release/AU" ]; then
+                rm -f "dist/Limitify-${VERSION}-<<parameters.os-name>>-AU.zip"
+                ( cd build/Limitify_artefacts/Release/AU && \
+                  cmake -E tar cf "$OLDPWD/dist/Limitify-${VERSION}-<<parameters.os-name>>-AU.zip" --format=zip . )
+              fi
+              echo "Ad-hoc signed (not notarized)."
+              exit 0
+            fi
+
+            echo "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > /tmp/cert.p12
+            echo "$MACOS_NOTARY_KEY_P8_BASE64"    | base64 --decode > /tmp/notary_key.p8
+
+            # A throwaway keychain just for this build - never touches the account's real login keychain.
+            KEYCHAIN=build.keychain
+            security create-keychain -p build "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p build "$KEYCHAIN"
+            security import /tmp/cert.p12 -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k build "$KEYCHAIN"
+            security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+            sign_and_notarize() {        # $1 = bundle path (the .vst3 or .component folder)
+              local bundle="$1"
+              [ -d "$bundle" ] || return 0
+              echo "Signing $bundle"
+              codesign --force --deep --timestamp --options runtime --keychain "$KEYCHAIN" \
+                --sign "$MACOS_CODESIGN_IDENTITY" "$bundle"
+              codesign --verify --deep --strict --verbose=2 "$bundle"
+
+              local zip="/tmp/$(basename "$bundle").zip"
+              ditto -c -k --keepParent "$bundle" "$zip"
+              echo "Submitting $bundle for notarization (this can take a few minutes)"
+              xcrun notarytool submit "$zip" --key /tmp/notary_key.p8 \
+                --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER_ID" --wait
+              xcrun stapler staple "$bundle" || echo "Stapling failed for $bundle (Gatekeeper will still check online)."
+            }
+
+            sign_and_notarize "build/Limitify_artefacts/Release/VST3/Limitify.vst3"
+            sign_and_notarize "build/Limitify_artefacts/Release/AU/Limitify.component"
+
+            # re-package now that the bundles are signed, notarized and stapled
+            rm -f dist/Limitify-${VERSION}-<<parameters.os-name>>-VST3.zip
+            ( cd build/Limitify_artefacts/Release/VST3 && \
+              cmake -E tar cf "$OLDPWD/dist/Limitify-${VERSION}-<<parameters.os-name>>-VST3.zip" --format=zip . )
+            if [ -d "build/Limitify_artefacts/Release/AU" ]; then
+              rm -f dist/Limitify-${VERSION}-<<parameters.os-name>>-AU.zip
+              ( cd build/Limitify_artefacts/Release/AU && \
+                cmake -E tar cf "$OLDPWD/dist/Limitify-${VERSION}-<<parameters.os-name>>-AU.zip" --format=zip . )
+            fi
+            security delete-keychain "$KEYCHAIN" || true
+            rm -f /tmp/cert.p12 /tmp/notary_key.p8
+            echo "Signed + notarized."
+      - store_artifacts:
+          path: dist
+          destination: Limitify-<<parameters.os-name>>
+      - run:
+          name: Download pluginval
+          shell: <<parameters.sh>>
+          when: always
+          no_output_timeout: 8m
+          command: |
+            case "$(uname -s)" in
+              Darwin) F=pluginval_macOS.zip ;;
+              Linux)  F=pluginval_Linux.zip ;;
+              *)      F=pluginval_Windows.zip ;;
+            esac
+            curl -fL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/latest/download/$F" || echo "pluginval not downloaded"
+            mkdir -p pluginval && cd pluginval && cmake -E tar xf ../pluginval.zip || true
+            ls
+      - run:
+          name: pluginval VST3 (strictness <<pipeline.parameters.pluginval_strictness>>, does not block)
+          shell: <<parameters.sh>>
+          when: always
+          no_output_timeout: 8m
+          command: |
+            case "$(uname -s)" in
+              Darwin) PV=./pluginval/pluginval.app/Contents/MacOS/pluginval ;;
+              Linux)  chmod +x ./pluginval/pluginval; PV="xvfb-run -a ./pluginval/pluginval" ;;
+              *)      PV=./pluginval/pluginval.exe ;;
+            esac
+            mkdir -p pluginval-out
+            VST3=$(find build -maxdepth 6 -type d -name '*.vst3' | head -1)
+            # --skip-gui-tests: headless CI (the editor test can hang); timeout: never let this optional step stall the job
+            timeout 300 $PV --strictness-level <<pipeline.parameters.pluginval_strictness>> --skip-gui-tests --validate-in-process --output-dir pluginval-out "$VST3" \
+              || echo "pluginval reported issues (see pluginval-out)"
+            if [ "$(uname -s)" = "Darwin" ]; then
+              AU=$(find build -maxdepth 6 -type d -name '*.component' | head -1)
+              if [ -n "$AU" ]; then
+                timeout 300 $PV --strictness-level <<pipeline.parameters.pluginval_strictness>> --skip-gui-tests --validate-in-process --output-dir pluginval-out "$AU" \
+                  || echo "pluginval reported issues for the AU (see pluginval-out)"
+              fi
+            fi
+      - store_artifacts:
+          path: pluginval-out
+          destination: pluginval-logs-<<parameters.os-name>>
+
+jobs:
+  build-macos:
+    macos:
+      xcode: 16.4.0
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Install CMake (not preinstalled on the macOS image)
+          command: |
+            export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
+            command -v cmake >/dev/null 2>&1 || brew install cmake
+            cmake --version
+      - fetch-juce
+      - build-test-package:
+          os-name: macos
+          # universal binary (Apple silicon + Intel)
+          cmake-args: -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+  build-windows:
+    executor:
+      name: win/default
+      size: large
+    steps:
+      - checkout
+      - run:
+          name: Make sure CMake is available
+          shell: bash.exe
+          command: |
+            export PATH="$PATH:/c/Program Files/CMake/bin"
+            command -v cmake >/dev/null 2>&1 || choco install cmake -y --installargs 'ADD_CMAKE_TO_PATH=System'
+            echo 'export PATH="$PATH:/c/Program Files/CMake/bin"' >> "$BASH_ENV"
+            cmake --version
+      - fetch-juce:
+          sh: bash.exe
+      - build-test-package:
+          os-name: windows
+          sh: bash.exe
+
+workflows:
+  build:
+    jobs:
+      - build-macos
+      - build-windows
