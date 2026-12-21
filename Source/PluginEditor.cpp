@@ -217,7 +217,7 @@ void LimitifyAudioProcessorEditor::updateAssist()
         c = col::amber;
         switch (a.est.status)
         {
-            case AssistStatus::NoSignal:   text = "LISTENING " + t + "  -- dB"; break;
+            case AssistStatus::NoSignal:   text = a.seconds < 0.05f ? juce::String ("ARMED - PRESS PLAY") : "LISTENING " + t + "  -- dB"; break;
             case AssistStatus::Ok:         text = "LISTENING " + t + "  > " + sgn (a.est.gainDb); break;
             case AssistStatus::MaxReached: text = "LISTENING " + t + "  max " + sgn (a.est.gainDb); break;
             case AssistStatus::MinReached: text = "LISTENING " + t + "  min " + sgn (a.est.gainDb); break;

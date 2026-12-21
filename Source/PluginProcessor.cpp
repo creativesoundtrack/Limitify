@@ -147,8 +147,19 @@ void LimitifyAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     limiter.prepare (sampleRate);
     limiter.setParams (readParams());
     loudness.prepare (sampleRate);
-    assist.prepare (sampleRate, samplesPerBlock);
-    assistListening.store (false);
+    // Many hosts call prepareToPlay every time the transport starts: an armed ASSIST must survive it. Only a real change of
+    // sample rate / block size (which invalidates the shadow meters) restarts the measurement, and it keeps listening.
+    if (sampleRate != assistFs || samplesPerBlock > assistBlock)
+    {
+        assist.prepare (sampleRate, samplesPerBlock);
+        assistFs = sampleRate; assistBlock = samplesPerBlock;
+        if (assistListening.load())
+        {
+            assistStartReq.store (true);
+            assistSeconds.store (0.0f);
+        }
+    }
+    wasPlaying = false;
     setLatencySamples (limiter.latencySamples());
     prepared = true;
 }

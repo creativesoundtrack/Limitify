@@ -97,7 +97,8 @@ private:
     std::atomic<float> assistSeconds { 0.0f }, estGain { 0.0f }, estLufs { -100.0f }, pendGain { 0.0f }, pendLufs { -100.0f },
                        appliedGain { 0.0f }, appliedLufs { -100.0f };
     std::atomic<int> estStatus { 0 }, pendStatus { -1 }, appliedStatus { -1 };
-    double listenedSec = 0.0;
+    double listenedSec = 0.0, assistFs = 0.0;
+    int assistBlock = 0;
     bool wasPlaying = false;
     std::atomic<bool> resetRequested { false };
     double sampleRateHz = 48000.0;

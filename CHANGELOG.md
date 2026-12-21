@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.4
+- Fix ASSIST: premendo ASSIST e poi play il conteggio parte. Prima molti DAW richiamavano `prepareToPlay` all'avvio del play e l'ascolto veniva disarmato. Ora resta armato (mostra "ARMED - PRESS PLAY") e un nuovo `prepareToPlay` con lo stesso sample rate non azzera la misura.
+
 ## 1.0.3
 - **ASSIST**: scegli il preset (Target e Ceiling), premi ASSIST, fai suonare TUTTO il brano e premi APPLY (o ferma il trasporto dopo almeno 10 s: applica da solo). Limitify imposta il Gain che porta il loudness integrato del brano limitato al Target senza superare il Ceiling.
 

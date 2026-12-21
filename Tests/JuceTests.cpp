@@ -218,6 +218,19 @@ struct LimitifyTests : juce::UnitTest
             expect (std::abs (got + 14.0f) < 0.4f, "dopo l'assist il brano e' a " + juce::String (got) + " LUFS (target -14)");
             p.assistStart(); p.assistCancel();
             expect (! p.readAssist().listening, "annulla");
+
+            // l'host richiama prepareToPlay quando parte il play: l'assist armato deve restare in ascolto e contare
+            p.assistStart();
+            p.prepareToPlay (48000.0, 512);
+            expect (p.readAssist().listening, "armato: resta in ascolto dopo prepareToPlay (stesso sample rate)");
+            feed (3);
+            expect (p.readAssist().seconds > 2.5f, "il conteggio parte dopo il play: " + juce::String (p.readAssist().seconds));
+            p.prepareToPlay (48000.0, 256);
+            feed (1);
+            expect (p.readAssist().listening && p.readAssist().seconds > 3.5f, "un secondo prepareToPlay non azzera il conteggio");
+            p.prepareToPlay (44100.0, 512);
+            expect (p.readAssist().listening, "cambio sample rate: resta armato");
+            p.assistCancel();
         }
         wipe();
         tmp.deleteRecursively();

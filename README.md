@@ -1,6 +1,6 @@
 # Limitify
 
-**Creative Audio Tools** - versione **1.0.3** - VST3 (Windows, macOS, Linux) + AU (macOS), solo stereo.
+**Creative Audio Tools** - versione **1.0.4** - VST3 (Windows, macOS, Linux) + AU (macOS), solo stereo.
 
 Limiter true-peak con **preset per gli store digitali e le piattaforme di streaming**: scegli Spotify, Apple Music, Deezer... e Limitify imposta
 **Ceiling** (limite true-peak) e **Target** (loudness a cui la piattaforma normalizza). Sul pannello vedi subito dove sta il tuo master rispetto al target.
