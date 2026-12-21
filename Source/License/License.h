@@ -14,9 +14,11 @@
 
 #include "Ed25519.h"
 #include "../LicensePublicKey.h"
-// A LicensePublicKey.h generated/copied for another plug-in may declare its constants in another namespace (e.g. ssr::lic): accept it.
+// LicensePublicKey.h / LicenseServer.h copied from another Creative Audio Tools plug-in may declare their constants in that
+// plug-in's namespace (ssr::lic, mc::lic, lmf::lic): all of them are accepted, no edit needed.
 namespace ssr::lic {}
-namespace lmf::lic { using namespace ::ssr::lic; }
+namespace mc::lic {}
+namespace lmf::lic { using namespace ::ssr::lic; using namespace ::mc::lic; }
 #include "../LicenseServer.h"
 #include <juce_events/juce_events.h>
 #include <juce_core/juce_core.h>

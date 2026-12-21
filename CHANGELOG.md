@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.2
+- Fix build macOS/Windows: License.h accetta LicenseServer.h e LicensePublicKey.h dichiarati nel namespace di un altro plug-in (mc::lic, ssr::lic, lmf::lic).
+
 ## 1.0.1
 - Prima versione: limiter true-peak look-ahead con Gain, Ceiling, Release, Stereo Link, Target, AUTO REL, TRUE PEAK.
 - 16 preset di piattaforma (streaming, store/download, broadcast) che impostano Ceiling e Target; SAVE / LOAD di preset utente `.catlmf`.
