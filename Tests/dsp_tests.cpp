@@ -1,5 +1,6 @@
 // Limitify - test DSP (senza JUCE): misuratore LUFS, true peak, limiter, preset.
 #include "DSP/Limiter.h"
+#include "DSP/Assist.h"
 #include "PresetData.h"
 #include <cstdio>
 #include <random>
@@ -222,9 +223,60 @@ static void testPresets()
     CHECK (std::abs (platformGainDb (-10.0f, -14.0f) + 4.0f) < 1e-6f && platformGainDb (-20.0f, -14.0f, true) == 0.0f, "platform gain");
 }
 
+// Music-like programme: band-limited noise with a slow dynamic envelope plus 60 Hz "kick" transients.
+static Buf programme (int n, double fs, unsigned seed)
+{
+    auto x = bandNoise (n, 0.12, seed, fs);
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = i / fs, env = 0.15 + 0.85 * std::pow (0.5 * (1.0 + std::sin (2 * kPi * 0.13 * t)), 2.0);
+        const double kt = std::fmod (t, 0.5);
+        x[(size_t) i] = (float) (x[(size_t) i] * env + 0.2 * std::sin (2 * kPi * 60.0 * kt) * std::exp (-kt * 18.0));
+    }
+    return x;
+}
+
+static void testAssist()
+{
+    {   // curve logic
+        float L[kAssistN]; for (int i = 0; i < kAssistN; ++i) L[i] = -100.0f;
+        CHECK (estimateFromCurve (L, -14.0f).status == AssistStatus::NoSignal, "no signal");
+        for (int i = 0; i < kAssistN; ++i) L[i] = -30.0f + 1.0f * (float) i;                 // 1 LU per 2 dB step -> gain = -12 + 2*(T+30)
+        auto e = estimateFromCurve (L, -14.0f);
+        CHECK (e.status == AssistStatus::Ok && std::abs (e.gainDb - (-12.0f + 2.0f * 16.0f)) < 0.11f, "ok gain %.2f", e.gainDb);
+        e = estimateFromCurve (L, -13.5f);
+        CHECK (e.status == AssistStatus::Ok && std::abs (e.gainDb - 21.0f + 12.0f) < 0.11f + 20.0f && e.gainDb <= 21.0f, "interp %.2f", e.gainDb);
+        CHECK (estimateFromCurve (L, -40.0f).status == AssistStatus::MinReached && estimateFromCurve (L, -40.0f).gainDb == kAssistMinDb, "min");
+        for (int i = 0; i < kAssistN; ++i) L[i] = std::min (-16.0f, -30.0f + (float) i);     // saturates at -16 from i = 14 on
+        e = estimateFromCurve (L, -14.0f);
+        CHECK (e.status == AssistStatus::MaxReached && std::abs (e.gainDb - (-12.0f + 2.0f * 14.0f)) < 0.01f, "max reached %.2f", e.gainDb);
+    }
+    for (double fs : { 44100.0, 48000.0 })
+        for (float target : { -14.0f, -16.0f, -11.0f })
+        {
+            const int n = (int) fs * 30;
+            auto l = programme (n, fs, 11), r = programme (n, fs, 12);
+            AssistEngine eng; eng.prepare (fs, 512);
+            LimiterParams base; base.ceilingDb = -1.0f; base.releaseMs = 100.0f; base.autoRelease = true; base.link = 1.0f;
+            eng.start (base);
+            for (int i = 0; i < n; i += 512) eng.process (l.data() + i, r.data() + i, std::min (512, n - i));
+            const auto e = eng.estimate (target);
+            CHECK (e.status == AssistStatus::Ok, "fs %.0f target %.0f status %d (gain %.1f)", fs, (double) target, (int) e.status, e.gainDb);
+            // verify with the REAL limiter (true-peak detection on) and an independent meter
+            StereoLimiter lim; LimiterParams p = base; p.gainDb = e.gainDb; lim.setParams (p); lim.prepare (fs);
+            LoudnessMeter lm; lm.prepare (fs);
+            auto a = l, b = r;
+            for (int i = 0; i < n; i += 512) { const int m = std::min (512, n - i); lim.process (a.data() + i, b.data() + i, m); lm.process (a.data() + i, b.data() + i, m); }
+            const float got = lm.integrated.load();
+            std::printf ("   assist fs %.0f target %.1f -> gain %+.1f dB, real integrated %.2f LUFS\n", fs, (double) target, (double) e.gainDb, (double) got);
+            CHECK (std::abs (got - target) < 0.35f, "assist result %.2f vs target %.1f", (double) got, (double) target);
+            CHECK (got <= target + 0.15f, "assist went above target: %.2f", (double) got);
+        }
+}
+
 int main()
 {
-    testLoudness(); testTruePeak(); testLimiter(); testPresets();
+    testLoudness(); testTruePeak(); testLimiter(); testPresets(); testAssist();
     std::printf ("dsp tests: %d checks, %d failures\n", checks, fails);
     return fails == 0 ? 0 : 1;
 }

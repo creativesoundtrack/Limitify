@@ -141,12 +141,14 @@ bool LimitifyAudioProcessor::presetStillMatches() const
     return ref.nearlyEquals (currentValues(), mask);
 }
 
-void LimitifyAudioProcessor::prepareToPlay (double sampleRate, int)
+void LimitifyAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     sampleRateHz = sampleRate;
     limiter.prepare (sampleRate);
     limiter.setParams (readParams());
     loudness.prepare (sampleRate);
+    assist.prepare (sampleRate, samplesPerBlock);
+    assistListening.store (false);
     setLatencySamples (limiter.latencySamples());
     prepared = true;
 }
@@ -167,6 +169,35 @@ void LimitifyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     if (resetRequested.exchange (false))
         loudness.reset();
 
+    if (assistStartReq.exchange (false))
+    {
+        assist.start (readParams());
+        listenedSec = 0.0; wasPlaying = false;
+    }
+    if (assistListening.load())
+    {
+        bool playing = true;                                            // hosts without a play head: always listening
+        if (auto* ph = getPlayHead())
+            if (auto pos = ph->getPosition())
+                playing = pos->getIsPlaying();
+        if (playing)
+        {
+            assist.setParams (readParams());
+            assist.process (buffer.getReadPointer (0), buffer.getReadPointer (1), n);     // input BEFORE the real limiter
+            listenedSec += (double) n / sampleRateHz;
+        }
+        const auto e = assist.estimate (apvts.getRawParameterValue (ids::target)->load());
+        estGain.store (e.gainDb); estLufs.store (e.predictedLufs); estStatus.store ((int) e.status);
+        assistSeconds.store ((float) listenedSec);
+        if (wasPlaying && ! playing && listenedSec >= 10.0)             // transport stopped after a real pass: apply by itself
+        {
+            pendGain.store (e.gainDb); pendLufs.store (e.predictedLufs); pendStatus.store ((int) e.status);
+            assistListening.store (false);
+            triggerAsyncUpdate();
+        }
+        wasPlaying = playing;
+    }
+
     limiter.setParams (readParams());
     limiter.process (buffer.getWritePointer (0), buffer.getWritePointer (1), n);
     loudness.process (buffer.getReadPointer (0), buffer.getReadPointer (1), n);
@@ -176,6 +207,47 @@ LimitifyAudioProcessor::Meters LimitifyAudioProcessor::readMeters() const
 {
     return { toDb (limiter.inPk.load()), -toDb (limiter.grLin.load()), toDb (limiter.outPk.load()), toDb (limiter.outTp.load()),
              loudness.momentary.load(), loudness.shortTerm.load(), loudness.integrated.load() };
+}
+
+void LimitifyAudioProcessor::assistStart()
+{
+    appliedStatus.store (-1);
+    estStatus.store (0); estGain.store (0.0f); estLufs.store (-100.0f); assistSeconds.store (0.0f);
+    assistStartReq.store (true);
+    assistListening.store (true);
+}
+
+void LimitifyAudioProcessor::assistCancel() { assistListening.store (false); }
+
+void LimitifyAudioProcessor::assistApplyNow()
+{
+    if (! assistListening.exchange (false))
+        return;
+    commitAssist (estGain.load(), estLufs.load(), estStatus.load());
+}
+
+void LimitifyAudioProcessor::handleAsyncUpdate()
+{
+    commitAssist (pendGain.load(), pendLufs.load(), pendStatus.load());
+}
+
+void LimitifyAudioProcessor::commitAssist (float gainDb, float lufs, int status)
+{
+    if (status != (int) lmf::AssistStatus::NoSignal)
+        if (auto* p = apvts.getParameter (ids::gain))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (gainDb));
+            p->endChangeGesture();
+        }
+    appliedGain.store (gainDb); appliedLufs.store (lufs); appliedStatus.store (status);
+}
+
+LimitifyAudioProcessor::AssistInfo LimitifyAudioProcessor::readAssist() const
+{
+    lmf::AssistEstimate e;
+    e.gainDb = estGain.load(); e.predictedLufs = estLufs.load(); e.status = (lmf::AssistStatus) estStatus.load();
+    return { assistListening.load(), assistSeconds.load(), e, appliedStatus.load(), appliedGain.load(), appliedLufs.load() };
 }
 
 juce::AudioProcessorEditor* LimitifyAudioProcessor::createEditor()

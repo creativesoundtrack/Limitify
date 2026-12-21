@@ -20,6 +20,19 @@ public:
         reset.setTooltip ("Restart the integrated loudness measurement and clear the true-peak hold");
         reset.onClick = [this] { clearHold(); if (onReset) onReset(); };
         addAndMakeVisible (reset);
+        assist.setTooltip ("ASSIST: press, play the WHOLE track, then press APPLY (or stop the transport): Gain is set so the limited track reaches the Target without passing the Ceiling");
+        assist.onClick = [this] { if (onAssist) onAssist(); };
+        addAndMakeVisible (assist);
+    }
+
+    std::function<void()> onAssist;
+
+    void setAssist (bool listening, const juce::String& text, juce::Colour c)
+    {
+        const auto label = listening ? juce::String ("APPLY") : juce::String ("ASSIST");
+        if (assist.getButtonText() != label) assist.setButtonText (label);
+        assist.setColour (juce::TextButton::textColourOffId, listening ? col::amber : col::text);
+        if (text != assistText || c != assistCol) { assistText = text; assistCol = c; repaint(); }
     }
 
     std::function<void()> onReset;
@@ -76,10 +89,20 @@ public:
         cell (g, 0, 1, "TRUE PEAK", tpHold <= -99.0f ? juce::String ("--") : juce::String (tpHold, 1), "dBTP",
               tpHold > ceiling + 0.15f ? col::red : col::text);
         cell (g, 1, 1, "VS TARGET", have ? sign + juce::String (delta, 1) : juce::String ("--"), "LU", dc);
+        if (assistText.isNotEmpty())
+        {
+            g.setColour (assistCol);
+            g.setFont (fontOf (11.0f, true));
+            g.drawText (assistText, 180, getHeight() - 30, 166, 22, juce::Justification::centredLeft);
+        }
         cell (g, 2, 1, "PLATFORM GAIN", have ? psign + juce::String (pgain, 1) : juce::String ("--"), "dB", have ? col::gold : col::textDim);
     }
 
-    void resized() override { reset.setBounds (12, getHeight() - 30, 70, 22); }
+    void resized() override
+    {
+        reset.setBounds (12, getHeight() - 30, 70, 22);
+        assist.setBounds (88, getHeight() - 30, 84, 22);
+    }
 
 private:
     static float dbToPos (float db) { return juce::jlimit (0.0f, 1.0f, (db + 36.0f) / 36.0f); }
@@ -138,6 +161,8 @@ private:
     MeterData data;
     float ceiling = -1.0f, target = -14.0f;
     float inLevel = -100.0f, outLevel = -100.0f, gr = 0.0f, tpHold = -100.0f;
-    juce::TextButton reset;
+    juce::TextButton reset, assist { "ASSIST" };
+    juce::String assistText;
+    juce::Colour assistCol { col::textDim };
 };
 } // namespace lmf::ui

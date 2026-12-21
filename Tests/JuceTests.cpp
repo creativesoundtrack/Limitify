@@ -185,6 +185,40 @@ struct LimitifyTests : juce::UnitTest
             expect (m.integrated > -30.0f && m.integrated < 0.0f && m.grDb > 3.0f, "meter: LUFS " + juce::String (m.integrated) + " GR " + juce::String (m.grDb));
             p.resetLoudness(); peakOf (p);
         }
+        beginTest ("Assist: ascolta il brano e imposta Gain per il Target");
+        {
+            LimitifyAudioProcessor p; p.prepareToPlay (48000.0, 512); p.licensing.serverUrl = {};
+            auto setP = [&p] (const char* id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+            setP (lmf::ids::target, -14.0f); setP (lmf::ids::ceiling, -1.0f); setP (lmf::ids::gain, 0.0f);
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer mb;
+            auto feed = [&] (int seconds) {
+                for (int k = 0; k < seconds * 48000 / 512; ++k)
+                {
+                    for (int i = 0; i < 512; ++i)
+                    {
+                        const double t = (double) (k * 512 + i) / 48000.0, env = 0.1 + 0.9 * std::pow (0.5 * (1.0 + std::sin (6.2831853 * 0.2 * t)), 2.0);
+                        const float v = (float) (0.12 * env * (std::sin (6.2831853 * 220.0 * t) + 0.6 * std::sin (6.2831853 * 1830.0 * t + 1.0) + 0.4 * std::sin (6.2831853 * 6100.0 * t)));
+                        b.setSample (0, i, v); b.setSample (1, i, v * 0.9f);
+                    }
+                    p.processBlock (b, mb);
+                }
+            };
+            expect (! p.readAssist().listening, "assist spento all'inizio");
+            p.assistStart();
+            expect (p.readAssist().listening, "assist in ascolto");
+            feed (25);
+            const auto info = p.readAssist();
+            expect (info.est.status == lmf::AssistStatus::Ok && info.seconds > 24.0f, "stima disponibile dopo 25 s");
+            p.assistApplyNow();
+            const float g = p.apvts.getRawParameterValue (lmf::ids::gain)->load();
+            expect (! p.readAssist().listening && p.readAssist().appliedStatus == (int) lmf::AssistStatus::Ok, "applicato e fermo");
+            expect (std::abs (g - info.est.gainDb) < 0.11f && g > 0.5f, "Gain impostato = stima: " + juce::String (g));
+            p.resetLoudness(); feed (25);
+            const float got = p.readMeters().integrated;
+            expect (std::abs (got + 14.0f) < 0.4f, "dopo l'assist il brano e' a " + juce::String (got) + " LUFS (target -14)");
+            p.assistStart(); p.assistCancel();
+            expect (! p.readAssist().listening, "annulla");
+        }
         wipe();
         tmp.deleteRecursively();
     }

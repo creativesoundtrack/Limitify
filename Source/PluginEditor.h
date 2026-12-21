@@ -32,6 +32,7 @@ private:
     void showMessage (const juce::String& text);
     void updateComboText();
     void updateStatus();
+    void updateAssist();
 
     LimitifyAudioProcessor& proc;
     juce::ComboBox presetBox;

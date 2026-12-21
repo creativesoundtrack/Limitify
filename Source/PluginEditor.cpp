@@ -18,7 +18,10 @@ LimitifyAudioProcessorEditor::LimitifyAudioProcessorEditor (LimitifyAudioProcess
     for (auto* k : { &gain, &ceiling, &release, &link, &target })
         addAndMakeVisible (*k);
     addAndMakeVisible (meters);
-    meters.onReset = [this] { proc.resetLoudness(); };
+    meters.onReset = [this] { proc.resetLoudness(); proc.assistCancel(); };
+    meters.onAssist = [this] {
+        if (proc.readAssist().listening) proc.assistApplyNow(); else proc.assistStart();
+    };
 
     site.setFont (fontOf (11.0f), false, juce::Justification::centredRight);
     site.setColour (juce::HyperlinkButton::textColourId, col::gold);
@@ -200,6 +203,39 @@ void LimitifyAudioProcessorEditor::updateStatus()
     repaint (kW - 330, 10, 320, 24);
 }
 
+void LimitifyAudioProcessorEditor::updateAssist()
+{
+    using lmf::AssistStatus;
+    const auto a = proc.readAssist();
+    auto sgn = [] (float v) { return (v >= 0.0f ? "+" : "") + juce::String (v, 1) + " dB"; };
+    juce::String text;
+    juce::Colour c = col::textDim;
+    if (a.listening)
+    {
+        const int sec = (int) a.seconds;
+        const auto t = juce::String::formatted ("%d:%02d", sec / 60, sec % 60);
+        c = col::amber;
+        switch (a.est.status)
+        {
+            case AssistStatus::NoSignal:   text = "LISTENING " + t + "  -- dB"; break;
+            case AssistStatus::Ok:         text = "LISTENING " + t + "  > " + sgn (a.est.gainDb); break;
+            case AssistStatus::MaxReached: text = "LISTENING " + t + "  max " + sgn (a.est.gainDb); break;
+            case AssistStatus::MinReached: text = "LISTENING " + t + "  min " + sgn (a.est.gainDb); break;
+        }
+    }
+    else if (a.appliedStatus >= 0)
+    {
+        switch ((AssistStatus) a.appliedStatus)
+        {
+            case AssistStatus::NoSignal:   text = "No signal heard"; break;
+            case AssistStatus::Ok:         text = "Gain set " + sgn (a.appliedGain); c = col::green; break;
+            case AssistStatus::MaxReached: text = "Max " + sgn (a.appliedGain) + " (" + juce::String (a.appliedLufs, 1) + " LUFS)"; c = col::orange; break;
+            case AssistStatus::MinReached: text = "Too loud: Gain " + sgn (a.appliedGain); c = col::orange; break;
+        }
+    }
+    meters.setAssist (a.listening, text, c);
+}
+
 void LimitifyAudioProcessorEditor::timerCallback()
 {
     updateComboText();
@@ -207,6 +243,7 @@ void LimitifyAudioProcessorEditor::timerCallback()
     MeterData d;
     d.inPeakDb = m.inPeakDb; d.grDb = m.grDb; d.outPeakDb = m.outPeakDb; d.outTruePeakDb = m.outTruePeakDb;
     d.momentary = m.momentary; d.shortTerm = m.shortTerm; d.integrated = m.integrated;
+    updateAssist();
     meters.update (d, proc.apvts.getRawParameterValue (lmf::ids::ceiling)->load(), proc.apvts.getRawParameterValue (lmf::ids::target)->load());
 }
 

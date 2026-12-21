@@ -1,6 +1,6 @@
 # Limitify
 
-**Creative Audio Tools** - versione **1.0.2** - VST3 (Windows, macOS, Linux) + AU (macOS), solo stereo.
+**Creative Audio Tools** - versione **1.0.3** - VST3 (Windows, macOS, Linux) + AU (macOS), solo stereo.
 
 Limiter true-peak con **preset per gli store digitali e le piattaforme di streaming**: scegli Spotify, Apple Music, Deezer... e Limitify imposta
 **Ceiling** (limite true-peak) e **Target** (loudness a cui la piattaforma normalizza). Sul pannello vedi subito dove sta il tuo master rispetto al target.
@@ -26,6 +26,16 @@ Doppio clic su un knob = valore predefinito.
 - **VS TARGET**: integrated - Target (verde entro +-0,5 LU, arancio se sei sopra).
 - **PLATFORM GAIN**: di quanto la piattaforma alzerebbe/abbasserebbe il tuo master (Target - Integrated).
 - **RESET** azzera anche la misura integrata: riavviala a ogni riproduzione del brano intero (o usa la riproduzione offline/bounce in tempo reale).
+
+## ASSIST - il Gain si calcola da solo
+1. Scegli il preset della piattaforma (o imposta Target e Ceiling).
+2. Premi **ASSIST** (accanto a RESET), poi fai suonare **tutto il brano** dall'inizio alla fine. Il testo mostra tempo e Gain stimato in tempo reale.
+3. Premi **APPLY** (il tasto cambia nome) oppure ferma il trasporto del DAW (dopo almeno 10 s ascoltati applica da solo): il **Gain** viene impostato.
+   RESET annulla l'ascolto senza cambiare nulla.
+
+Come funziona: il limiter non e' lineare, quindi mentre ascolta Limitify fa girare in parallelo 19 limiter "ombra" (stessi Ceiling, Release, Link, Auto; Gain da -12 a +24 dB a passi di 2 dB), ciascuno con il suo misuratore BS.1770 con gating. A fine brano interpola il Gain che porta l'integrated al Target (arrotondato per difetto a 0,1 dB: mai sopra il target).
+Esiti: **Gain set** (target raggiunto) - **Max** (il Ceiling impedisce di arrivare al Target: imposta il Gain piu' basso con il loudness massimo e mostra i LUFS ottenibili) - **Too loud** (anche a -12 dB il master e' sopra il Target) - **No signal**.
+Precisione nei test: entro 0,1 LU dal Target su un brano di 30 s a 44.1 e 48 kHz, verificato con il limiter reale. Costa circa 20 volte il carico di CPU del limiter solo mentre l'ascolto e' attivo. Se cambi Ceiling/Release/Link durante l'ascolto le stime si adeguano; se cambi preset/Target a fine ascolto basta un nuovo passaggio. Per risultati esatti ascolta il brano intero in un unico passaggio e ripeti ASSIST se modifichi il mix.
 
 ## Preset
 Menu in alto. I preset di piattaforma cambiano **solo Ceiling e Target**; Gain, Release, Link e interruttori restano come li hai impostati.

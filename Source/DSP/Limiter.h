@@ -23,6 +23,7 @@ struct LimiterParams
     float link = 1.0f;           // 0..1
     bool autoRelease = true;
     bool truePeak = true;
+    bool metering = true;        // false = skip the output true-peak meter (used by the Assist shadow limiters)
 };
 
 class SlidingMin
@@ -169,7 +170,7 @@ public:
                 o = std::min (ceilF, std::max (-ceilF, o));     // sample-peak safety net
                 io[c][i] = o;
                 pkOut = std::max (pkOut, std::abs (o));
-                tpMax = std::max (tpMax, s.tpOut.process (o, true));
+                if (p.metering) tpMax = std::max (tpMax, s.tpOut.process (o, true));
             }
         }
         grLin.store (gMin); inPk.store (pkIn); outPk.store (pkOut); outTp.store (tpMax);

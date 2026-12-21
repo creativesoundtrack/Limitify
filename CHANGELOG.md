@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.3
+- **ASSIST**: scegli il preset (Target e Ceiling), premi ASSIST, fai suonare TUTTO il brano e premi APPLY (o ferma il trasporto dopo almeno 10 s: applica da solo). Limitify imposta il Gain che porta il loudness integrato del brano limitato al Target senza superare il Ceiling.
+
 ## 1.0.2
 - Fix build macOS/Windows: License.h accetta LicenseServer.h e LicensePublicKey.h dichiarati nel namespace di un altro plug-in (mc::lic, ssr::lic, lmf::lic).
 
